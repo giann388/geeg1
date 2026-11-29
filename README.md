@@ -1,6 +1,6 @@
 # ACECAST
 
-Website berita dan turnamen Valorant. Dibuat dengan PHP, MySQL, dan Apache, dijalankan pakai Docker.
+Website berita dan turnamen Valorant.
 
 ## Yang perlu diinstall
 
