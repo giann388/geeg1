@@ -8,7 +8,11 @@ if (current_user()) {
 $errors = [];
 $old = ['username' => '', 'display_name' => '', 'email' => ''];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && rate_limited('register', client_ip(), REGISTER_MAX_PER_IP)) {
+    // Dicek sebelum query apa pun, jadi setelah batas tercapai tidak ada lagi info username/email yang bocor.
+    $errors[] = 'Terlalu banyak percobaan pendaftaran. Coba lagi dalam 15 menit.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    record_attempt('register', client_ip());
     // Hanya field ini yang dibaca. Field lain yang ditambahkan attacker (mis. role=admin) diabaikan.
     $old = [
         'username' => input_str($_POST, 'username'),

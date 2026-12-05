@@ -18,8 +18,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (strlen($email) > 100 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $errors[] = 'Format email tidak valid.';
-        } elseif (db_one('SELECT id FROM users WHERE email = ? AND id <> ?', [$email, $user['id']])) {
-            $errors[] = 'Email sudah dipakai akun lain.';
+        } elseif ($email !== $user['email']) {
+            // Pesan "email sudah dipakai" memberi tahu bahwa email itu terdaftar. Supaya form ini tidak bisa
+            // dipakai untuk mengecek banyak email, setiap percobaan ganti email dihitung dan dibatasi per user.
+            if (rate_limited('email_change', (string) $user['id'], EMAIL_CHANGE_MAX_PER_USER)) {
+                $errors[] = 'Terlalu banyak percobaan ganti email. Coba lagi dalam 15 menit.';
+            } else {
+                record_attempt('email_change', (string) $user['id']);
+                if (db_one('SELECT id FROM users WHERE email = ? AND id <> ?', [$email, $user['id']])) {
+                    $errors[] = 'Email sudah dipakai akun lain.';
+                }
+            }
         }
 
         if (!$errors) {
@@ -45,7 +54,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-            db_run('UPDATE users SET password_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $user['id']]);
+            // session_version dinaikkan supaya semua session lain milik user ini langsung tidak berlaku.
+            // Session yang sedang dipakai ikut disesuaikan, jadi user ini tetap login.
+            db_run(
+                'UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?',
+                [password_hash($new, PASSWORD_DEFAULT), $user['id']]
+            );
+            $_SESSION['session_version'] = (int) db_one('SELECT session_version FROM users WHERE id = ?', [$user['id']])['session_version'];
             session_regenerate_id(true);
             flash('success', 'Password berhasil diganti.');
             redirect('/account.php');

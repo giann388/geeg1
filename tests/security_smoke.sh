@@ -1,7 +1,7 @@
 #!/bin/bash
 # Security smoke test. Jalankan dari Git Bash/WSL di root project saat container hidup (docker compose up -d):
 #   bash tests/security_smoke.sh
-# Data yang diubah test (komentar XSS, login_attempts) dibersihkan di akhir.
+# Data yang diubah test (komentar XSS, login_attempts, rate_limits) dibersihkan di akhir.
 set -a; . "$(dirname "$0")/../.env"; set +a
 B=${BASE_URL:-http://localhost:8080}
 sql() { docker compose exec -T -e MYSQL_PWD="$DB_PASS" db mysql -u"$DB_USER" "$@"; }
@@ -60,6 +60,27 @@ curl -s -o /dev/null -b $T/m --data-urlencode "csrf_token=$tk" -d 'action=profil
 r=$(sql -N -e "SELECT CONCAT(username,':',role) FROM esports_secprog.users WHERE email='marcel@acecast.test'")
 check "role=admin in profile form ignored" "$r" "marcel:member"
 
+echo "--- Password change ends other sessions"
+check "login member (2nd session)" "$(login m2 marcel "$MEMBER_PASSWORD")" 302
+tk=$(token m /account.php)
+curl -s -o /dev/null -b $T/m -c $T/m --data-urlencode "csrf_token=$tk" -d action=password --data-urlencode "current_password=$MEMBER_PASSWORD" \
+  -d new_password=Temp-Pass-123 -d new_password_confirm=Temp-Pass-123 $B/account.php
+check "other session logged out after password change" "$(code -b $T/m2 $B/account.php)" 302
+check "session that changed the password stays logged in" "$(code -b $T/m -c $T/m $B/account.php)" 200
+tk=$(token m /account.php)
+curl -s -o /dev/null -b $T/m -c $T/m --data-urlencode "csrf_token=$tk" -d action=password -d current_password=Temp-Pass-123 \
+  --data-urlencode "new_password=$MEMBER_PASSWORD" --data-urlencode "new_password_confirm=$MEMBER_PASSWORD" $B/account.php
+check "password restored, still logged in" "$(code -b $T/m -c $T/m $B/account.php)" 200
+
+echo "--- Email change rate limit"
+tk=$(token m /account.php)
+for i in 1 2 3 4 5; do
+  curl -s -o /dev/null -b $T/m -c $T/m --data-urlencode "csrf_token=$tk" -d action=profile -d display_name=Marcel     -d email=dafi@acecast.test $B/account.php
+done
+msg=$(curl -s -b $T/m -c $T/m --data-urlencode "csrf_token=$tk" -d action=profile -d display_name=Marcel -d email=dafi@acecast.test $B/account.php)
+echo "$msg" | grep -q 'Terlalu banyak percobaan ganti email' && ! echo "$msg" | grep -q 'sudah dipakai'   && pass "email change blocked after 5 tries, no email info leaked" || fail "email change rate limit"
+check "marcel's email unchanged" "$(sql -N -e "SELECT email FROM esports_secprog.users WHERE username='marcel'")" "marcel@acecast.test"
+
 echo "--- SQL injection"
 check "search payload' OR 1=1 -- " "$(curl -s "$B/news.php?q=%27%20OR%201%3D1%20--%20" | grep -c 'class="news-card"')" 0
 check "sort=injection falls back to whitelist" "$(code "$B/news.php?sort=n.id;DROP%20TABLE%20users")" 200
@@ -116,6 +137,18 @@ msg=$(curl -s -b $T/y -c $T/y --data-urlencode "csrf_token=$tk" -d username=nosu
 echo "$msg" | grep -q 'Username atau password salah' && pass "generic error for unknown user" || fail "generic error"
 sql -N -e "SELECT LEFT(password_hash,4) FROM esports_secprog.users LIMIT 1" | grep -q '^\$2y\$' && pass "passwords stored as bcrypt" || fail "hash"
 
+echo "--- Register rate limit"
+sql -e "DELETE FROM esports_secprog.rate_limits WHERE action='register'"
+tk=$(token r /register.php)
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  curl -s -o /dev/null -b $T/r -c $T/r --data-urlencode "csrf_token=$tk" -d username=ghian -d display_name=x \
+    -d email=probe$i@example.test -d password=Password123 -d password_confirm=Password123 $B/register.php
+done
+msg=$(curl -s -b $T/r -c $T/r --data-urlencode "csrf_token=$tk" -d username=ghian -d display_name=x \
+  -d email=probe11@example.test -d password=Password123 -d password_confirm=Password123 $B/register.php)
+echo "$msg" | grep -q 'Terlalu banyak percobaan pendaftaran' && ! echo "$msg" | grep -q 'sudah terdaftar' \
+  && pass "register blocked after 10 tries, no username info leaked" || fail "register rate limit"
+
 echo "--- Cleanup"
-sql -e "DELETE FROM esports_secprog.login_attempts; DELETE FROM esports_secprog.comments WHERE body LIKE '%alert%'"
+sql -e "DELETE FROM esports_secprog.login_attempts; DELETE FROM esports_secprog.rate_limits; DELETE FROM esports_secprog.comments WHERE body LIKE '%alert%'"
 rm -rf "$T"

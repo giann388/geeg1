@@ -6,6 +6,8 @@ DROP TABLE IF EXISTS matches;
 DROP TABLE IF EXISTS tournaments;
 DROP TABLE IF EXISTS teams;
 DROP TABLE IF EXISTS login_attempts;
+DROP TABLE IF EXISTS register_attempts;
+DROP TABLE IF EXISTS rate_limits;
 DROP TABLE IF EXISTS users;
 
 CREATE TABLE users (
@@ -16,6 +18,8 @@ CREATE TABLE users (
     password_hash VARCHAR(255) NOT NULL,
     role          ENUM('member', 'editor', 'admin') NOT NULL DEFAULT 'member',
     is_active     TINYINT(1)   NOT NULL DEFAULT 1,
+    -- Naik setiap password diganti. Session yang menyimpan nilai lama otomatis tidak berlaku.
+    session_version INT UNSIGNED NOT NULL DEFAULT 0,
     created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -27,6 +31,16 @@ CREATE TABLE login_attempts (
     attempted_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_attempts_user_ip (username, ip, attempted_at),
     INDEX idx_attempts_ip (ip, attempted_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Rate limit untuk aksi yang bisa membocorkan apakah username/email sudah terdaftar (account enumeration).
+-- action: 'register' (subject = IP) atau 'email_change' (subject = id user).
+CREATE TABLE rate_limits (
+    id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    action       VARCHAR(20) NOT NULL,
+    subject      VARCHAR(45) NOT NULL,
+    attempted_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_rate_limits (action, subject, attempted_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE teams (

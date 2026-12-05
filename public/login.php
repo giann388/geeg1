@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (login_is_locked($username, $ip)) {
         $error = 'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.';
     } else {
-        $account = db_one('SELECT id, password_hash, is_active FROM users WHERE username = ?', [$username]);
+        $account = db_one('SELECT id, password_hash, is_active, session_version FROM users WHERE username = ?', [$username]);
 
         // password_verify tetap dijalankan walau username tidak ada (pakai dummy hash),
         // supaya respon untuk "username salah" dan "password salah" tidak bisa dibedakan.

@@ -4,6 +4,8 @@ declare(strict_types=1);
 const SESSION_IDLE_TIMEOUT = 30 * 60;
 const LOGIN_MAX_FAILS_PER_ACCOUNT = 5;   // per username + IP
 const LOGIN_MAX_FAILS_PER_IP = 20;       // menahan credential stuffing ke banyak username
+const REGISTER_MAX_PER_IP = 10;          // submit form register per IP per 15 menit
+const EMAIL_CHANGE_MAX_PER_USER = 5;     // percobaan ganti email per user per 15 menit
 const ROLES = ['member', 'editor', 'admin'];
 
 // Hash dari string acak. Dipakai saat username tidak ada supaya waktu respon login tetap sama
@@ -47,6 +49,7 @@ function login_user(array $user): void
     // ID session baru setelah login, jadi session ID lama (yang mungkin sudah diketahui attacker) tidak berguna.
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int) $user['id'];
+    $_SESSION['session_version'] = (int) $user['session_version'];
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     $_SESSION['last_activity'] = time();
 }
@@ -93,6 +96,24 @@ function record_failed_login(string $username, string $ip): void
 function clear_failed_logins(string $username, string $ip): void
 {
     db_run('DELETE FROM login_attempts WHERE username = ? AND ip = ?', [$username, $ip]);
+}
+
+// Form register dan form profil memberi tahu kalau username/email sudah dipakai (tidak bisa dihindari karena
+// harus unik). Supaya itu tidak bisa dipakai untuk mengecek ribuan username/email secara otomatis,
+// jumlah percobaannya dibatasi per 15 menit.
+function rate_limited(string $action, string $subject, int $max): bool
+{
+    $row = db_one(
+        'SELECT COUNT(*) AS total FROM rate_limits
+         WHERE action = ? AND subject = ? AND attempted_at > NOW() - INTERVAL 15 MINUTE',
+        [$action, $subject]
+    );
+    return $row['total'] >= $max;
+}
+
+function record_attempt(string $action, string $subject): void
+{
+    db_run('INSERT INTO rate_limits (action, subject) VALUES (?, ?)', [$action, $subject]);
 }
 
 // --- Ownership rules. Semua pengecekan "milik siapa" dikumpulkan di sini supaya konsisten. ---

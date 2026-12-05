@@ -72,13 +72,16 @@ $_SESSION['last_activity'] = time();
 
 // User dan role selalu dibaca dari database, bukan dari session/cookie/input.
 // Jadi kalau admin mengubah role atau menonaktifkan akun, efeknya langsung di request berikutnya.
+// session_version yang beda berarti password sudah diganti setelah session ini dibuat,
+// jadi session lain (misalnya yang dicuri attacker) ikut berakhir.
 $currentUser = null;
 if (isset($_SESSION['user_id'])) {
     $currentUser = db_one(
-        'SELECT id, username, display_name, email, role, is_active FROM users WHERE id = ?',
+        'SELECT id, username, display_name, email, role, is_active, session_version FROM users WHERE id = ?',
         [(int) $_SESSION['user_id']]
     );
-    if (!$currentUser || !$currentUser['is_active']) {
+    if (!$currentUser || !$currentUser['is_active']
+        || (int) $currentUser['session_version'] !== ($_SESSION['session_version'] ?? -1)) {
         $currentUser = null;
         logout_user();
         session_start();
